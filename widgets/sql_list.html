@@ -1,0 +1,177 @@
+<html>
+	<head>
+		<style>
+			p {
+				font-size: 12px;
+				font-family: "Consolas";
+				white-space: pre-wrap;
+			}
+			b {
+				text-transform: uppercase;
+				color: lightcoral;
+			}
+			i {
+				color: turquoise;
+			}
+		</style>
+	</head>
+	<body>
+		<p>
+<b>-- Forecast Overview --</b>
+SELECT forecast_hour, real_temperature, apparent_temperature, sky_coverage_pct, precip_pct, snow_quant
+FROM forecasts JOIN forecast_hours USING (forecast_id)
+WHERE forecast_hour = DATE_FORMAT(NOW(), "%Y-%m-%d %H:00:00")
+  AND forecast_id = (SELECT forecast_id FROM forecasts WHERE location_id = <i>{LOCATION}</i> ORDER BY forecast_id DESC LIMIT 1);
+
+
+<b>-- High and Low Temperature Message --</b>
+SELECT minimum_temperature, maximum_temperature
+FROM forecast_hours
+WHERE forecast_id = (SELECT MAX(forecast_id) FROM forecasts WHERE location_id = <i>{LOCATION}</i>)
+  AND forecast_hour &ge; NOW()
+  AND forecast_hour &lt; NOW() + INTERVAL 24 HOUR;
+
+
+<b>-- Attribute Summary --</b>
+SELECT attribute_weather, attribute_coverage, attribute_intensity, attribute_start_time, attribute_end_time
+FROM forecast_attributes
+WHERE forecast_id = (SELECT MAX(forecast_id) FROM forecasts WHERE location_id = <i>{LOCATION}</i>)
+  AND attribute_start_time &ge; NOW() - INTERVAL 1 HOUR
+  AND attribute_end_time &le; NOW() + INTERVAL 12 HOUR;
+
+
+<b>-- Hourly Forecast --</b>
+SELECT *
+FROM forecast_hours
+WHERE forecast_id = (SELECT MAX(forecast_id) FROM forecasts WHERE location_id = <i>{LOCATION}</i>)
+  AND forecast_hour &ge; NOW() - INTERVAL 1 HOUR
+  AND forecast_hour &le; NOW() + INTERVAL 24 HOUR
+
+
+<b>-- Forecast Comparisons --</b>
+WITH
+  fh AS (
+    SELECT *
+    FROM forecasts JOIN forecast_hours USING (forecast_id)
+    WHERE location_id = <i>{LOCATION}</i>
+      AND forecast_hour &ge; NOW() - INTERVAL 1 HOUR
+      AND forecast_hour &le; NOW() + INTERVAL 24 HOUR
+  )
+SELECT *
+FROM fh
+WHERE forecast_id = (<i>SUBQUERY</i>);
+
+<b>-- Forecast Comparison Subqueries --</b>
+-- These appear in the <i>SUBQUERY</i> section in the above query. --
+
+-- CURRENT --
+SELECT MAX(forecast_id) FROM fh;
+
+-- 6 HOURS AGO --
+SELECT MAX(forecast_id) FROM fh WHERE forecast_generate_date &le; (NOW() - INTERVAL 6 HOUR);
+
+-- 1 DAY AGO --
+SELECT MAX(forecast_id) FROM fh WHERE forecast_generate_date &le; (NOW() - INTERVAL 1 DAY);
+
+-- 3 DAYS AGO --
+SELECT MAX(forecast_id) FROM fh WHERE forecast_generate_date &le; (NOW() - INTERVAL 3 DAY);
+
+-- EARLIEST --
+SELECT MIN(forecast_id) FROM fh;
+
+
+<b>-- Current Hazard Request --</b>
+WITH
+  ho AS (
+    SELECT hazard_occurrence_id, hazard_desc, hazard_sig_desc, hazard_start_time, hazard_end_time
+    FROM hazard_occurrences
+      JOIN forecasts ON forecasts.forecast_id = hazard_occurrences.detection_forecast_id
+      JOIN hazards USING (hazard_id)
+      JOIN hazard_significances USING (hazard_sig_id)
+    WHERE
+      location_id = <i>{LOCATION}</i> AND
+      hazard_end_time &gt; <i>{CURRENT_TIME}</i>
+  )
+SELECT *
+FROM ho
+WHERE
+  hazard_occurrence_id IN (
+    SELECT DISTINCT MAX(hazard_occurrence_id) OVER (PARTITION BY hazard_desc, hazard_sig_desc)
+    FROM ho
+  );
+
+
+<b>-- Database Statistics --</b>
+SELECT COUNT(DISTINCT forecast_id), COUNT(*)
+FROM forecasts JOIN forecast_hours USING (forecast_id)
+WHERE location_id = <i>{LOCATION}</i>;
+
+
+<b>-- Weather Attribute Identification --</b>
+SELECT attribute_number
+FROM forecast_attributes
+WHERE forecast_id = <i>{FORECAST}</i> 
+  AND attribute_weather = <i>{WEATHER}</i> 
+  AND attribute_coverage = <i>{COVERAGE}</i> 
+  AND attribute_intensity = <i>{INTENSITY}</i> 
+  AND attribute_start_time = <i>{START_TIME}</i> 
+  AND attribute_end_time = <i>{END_TIME}</i>; 
+
+
+<b>-- Weather Attribute Insertion --</b>
+INSERT INTO forecast_attributes 
+  (forecast_id, attribute_number, attribute_weather, attribute_coverage, attribute_intensity, attribute_start_time, attribute_end_time) 
+  VALUES (<i>{...}</i>); 
+
+
+<b>-- Forecast Identification --</b>
+SELECT forecast_id 
+FROM forecasts 
+WHERE location_id = <i>{LOCATION}</i> AND forecast_generate_date = <i>{GENERATION_DATE}</i>; 
+
+
+<b>-- Forecast Insertion --</b>
+INSERT INTO forecasts 
+  (location_id, forecast_generate_date) 
+  VALUES (<i>{...}</i>); 
+INSERT INTO forecast_hours 
+  VALUES (<i>{...}</i>); 
+
+
+<b>-- Hazard Identification --</b>
+SELECT hazard_occurrence_id 
+FROM hazard_occurrences 
+WHERE hazard_id = (SELECT hazard_id FROM hazards WHERE hazard_code = <i>{HAZARD}</i>) 
+  AND hazard_sig_id = (SELECT hazard_sig_id FROM hazard_significances WHERE hazard_sig_code = <i>{SIGNIFICANCE}</i>) 
+  AND hazard_start_time = <i>{START_TIME}</i> 
+  AND hazard_end_time = <i>{END_TIME}</i>; 
+
+
+<b>-- Hazard Insertion --</b>
+INSERT INTO hazard_occurrences
+  (hazard_id, hazard_sig_id, event_number, detection_forecast_id, hazard_start_time, hazard_end_time)
+SELECT
+  hazard_id, hazard_sig_id, <i>{...}</i>
+FROM
+  hazards CROSS JOIN hazard_significances
+WHERE
+  hazard_code = <i>{HAZARD}</i> AND hazard_sig_code = <i>{SIGNIFICANCE}</i>;
+
+
+<b>-- Location Selection --</b>
+SELECT * FROM locations; 
+
+
+<b>-- Location Identification --</b>
+SELECT location_id 
+FROM locations 
+WHERE nws_wfo = <i>{WFO}</i> AND nws_grid_x = <i>{GRID_X}</i> AND nws_grid_y = <i>{GRID_Y}</i>; 
+
+
+<b>-- Location Insertion --</b>
+INSERT INTO locations 
+  (location_lat, location_lon, location_name, location_territory, nws_wfo, nws_grid_x, nws_grid_y) 
+  VALUES (<i>{...}</i>)
+		</p>
+	</body>
+</html>
